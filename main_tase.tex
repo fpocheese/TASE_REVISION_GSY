@@ -1,0 +1,1129 @@
+% !TeX encoding = UTF-8
+% !TeX program = pdflatex
+%
+% TASE / IEEEtran journal version of the paper
+% (content preserved verbatim from ../cja-template.tex; only the class
+%  and front-matter packaging were changed).
+%
+\documentclass[lettersize,journal]{IEEEtran}
+\usepackage{amsmath,amsfonts,amssymb}
+\usepackage{amsthm}
+\usepackage{algorithm}
+\usepackage{algorithmicx}
+\usepackage{algpseudocode}
+\usepackage{array}
+\usepackage[caption=false,font=normalsize,labelfont=sf,textfont=sf]{subfig}
+\usepackage{textcomp}
+\usepackage{stfloats}
+\usepackage{url}
+\usepackage{verbatim}
+\usepackage{graphicx}
+\usepackage{cite}
+\usepackage{bm}
+\usepackage{booktabs}
+\usepackage{multirow}
+% theorem-like environments used in the body
+\newtheorem{theorem}{Theorem}
+\newtheorem{lemma}{Lemma}
+\newtheorem{proposition}[theorem]{Proposition}
+\hyphenation{op-tical net-works semi-conduc-tor IEEE-Xplore}
+
+\begin{document}
+
+\title{A Game-Theoretic and Theory-Guided Reinforcement Learning Framework for Hierarchical Tactical Decision and Local Trajectory Planning in Multi-Vehicle Autonomous Racing}
+
+\author{Shuyi~Gao,~Defu~Lin,~Duo~Zheng,~and~Zhichen~Chu%
+\thanks{S. Gao, D. Lin, D. Zheng, and Z. Chu are with the School of
+Aerospace Engineering, Beijing Institute of Technology, Beijing
+100081, China (corresponding author: Duo Zheng,
+e-mail: zhengduohello@126.com).}%
+\thanks{Manuscript received \today.}}
+
+\markboth{IEEE Transactions on Automation Science and Engineering}%
+{Gao \MakeLowercase{\textit{et al.}}: Hierarchical Game-Theoretic and Theory-Guided RL Planning for Multi-Vehicle Autonomous Racing}
+
+\IEEEpubid{0000--0000/00\$00.00~\copyright~2026 IEEE}
+
+\maketitle
+
+\begin{abstract}
+This paper proposes a hierarchical game-theoretic and theory-guided
+reinforcement learning framework for tactical decision and local
+trajectory planning in multi-vehicle autonomous racing. The upper
+layer formulates the multi-vehicle tactical interaction as a
+Stackelberg--IBR game in which the ego vehicle selects a hybrid
+tactical action and the surrounding vehicles respond through a
+conditioned continuous follower subgame, and embeds terminal
+recursive-planning quality into the tactical value to enforce
+sustainability across replanning cycles. A theory-guided
+reinforcement learning policy is then trained to amortize the robust
+tactical decision under safe action masking, response-aware value
+learning, and equilibrium-inspired priors. The lower layer realises
+the tactical decision through a tactically parameterised Frenet-frame
+local optimal control problem, in which the upper-layer output
+directly modulates the interaction margins, passing-side preference,
+feasible corridor, terminal target, and cost weights of the local
+optimisation. Closed-loop simulations on three representative Yas
+Marina segments demonstrate that the proposed framework consistently
+produces opponent-aware overtakes with zero collisions while keeping
+the planner in a recursively solvable state.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Autonomous racing, game-theoretic planning, hierarchical decision
+making, reinforcement learning, model predictive control,
+multi-vehicle interaction.
+\end{IEEEkeywords}
+
+\IEEEPARstart{A}{utonomous} racing has become a representative
+benchmark for motion planning and decision making at the limits of
+vehicle handling. The remainder of this section, and all subsequent
+sections, develop the framework in detail.
+%%%%%%%%%% BODY %%%%%%%%%%
+%
+% NOTE: The body that follows (Sections~I--VII, all equations,
+% theorem/proposition statements, the algorithm pseudocode, the
+% figures, and the simulation discussion) is reproduced verbatim from
+% ../cja-template.tex with only the class-specific commands replaced.
+%
+\section{Introduction}
+
+Autonomous racing has become a representative benchmark for motion planning and decision making at the limits of vehicle handling. Compared with ordinary road driving, racing involves higher speed, stronger nonlinear vehicle dynamics, narrower safety margins, and repeated adversarial multi-vehicle interaction. As a result, the planning module must reason not only about geometric feasibility, but also about tactical timing, opponent response, and the quality of repeated replanning. Recent reviews of autonomous-vehicle planning have emphasized that modern planning systems must couple trajectory generation with interaction-aware decision making, rather than treating them as fully separable modules~\cite{song2023review,li2023recent}. A recent behavior-oriented survey reached a similar conclusion by showing that trajectory planning quality depends critically on both collision-risk assessment and interaction context~\cite{xia2024survey}. In parallel, recent racing studies indicate that high-speed overtaking cannot be handled reliably by single-vehicle racing-line optimization alone~\cite{kim2023hierarchicalracing,ogretmen2024samplingracing}. Therefore, autonomous racing should be viewed as an interaction-aware planning problem rather than a purely local trajectory generation problem.
+
+From the perspective of local trajectory generation, existing methods can still be broadly categorized into search-based, sampling-based, optimization-based, and learning-based approaches. Search- and graph-based methods remain attractive because they provide structured maneuver generation under discrete constraints~\cite{li2024constrainedspace}. Sampling-based methods are flexible in dynamic environments and have recently been extended to racing through motion-primitive trees and online racing-line generation~\cite{piazza2024mptree,ogretmen2024samplingracing}. Optimization-based methods remain dominant in safety-critical vehicle applications because they directly encode dynamic, geometric, and safety constraints~\cite{li2024totpt,zhang2024multiperformance}. Recent work has further improved local planning through uncertainty-aware prediction coupling~\cite{yao2025uncertaintyaware}, optimization-free dynamic planning~\cite{ye2025optimizationfree}, learned trajectory-prediction-assisted avoidance~\cite{feng2025lstmavoid}, and spatiotemporal shaping with adaptive curvature or risk-field formulations~\cite{zhao2025adaptivecurvature,liu2024riskfield}. These studies have strengthened short-horizon feasibility and obstacle avoidance. However, they still operate primarily at the trajectory-generation level and do not by themselves resolve the tactical coupling induced by competitive racing interaction.
+
+This limitation becomes particularly severe in multi-vehicle racing. A pure local planner, even when dynamically feasible, is fundamentally horizon-limited and interaction-reactive. It can often identify a locally admissible overtaking or evasive path, yet it does not explicitly answer whether the ego vehicle should attack or wait, which side should be occupied under anticipated opponent response, how aggressive the maneuver should be, or whether the resulting terminal state remains favorable for the next planning cycle. Recent overtaking-oriented planners for road vehicles and racing vehicles demonstrate increasingly sophisticated trajectory generation based on safety distance and staged maneuver decomposition~\cite{huang2024criticaldistance,yang2023velocitychange}. Multi-objective overtaking trajectory optimization has further improved the coordination among safety, efficiency, and comfort metrics~\cite{zhang2024multiperformance}. Related lane-change and overtaking planners have also been extended to collaborative or staged interaction settings~\cite{lamouik2025collaborative,cai2025multiphase}. Yet these methods still mainly evaluate maneuver quality over the current horizon, rather than tactical sustainability across repeated replanning cycles. This is precisely the gap that becomes critical in autonomous racing.
+
+To overcome the short-sightedness of pure local planning, many recent studies introduce an explicit upper decision layer above local planning. Hierarchical architectures remain common because they separate tactical maneuver choice from trajectory realization and thereby improve computational tractability~\cite{wang2023hierarchicalframework}. Hierarchical lane-change planning has also been strengthened by structured upper-layer objectives, such as least-action reasoning and uncertainty-aware maneuver selection~\cite{liu2024leastaction,yao2025uncertaintyaware}. Learning-based hierarchical decision systems further show that explicit maneuver layers can improve adaptability in incomplete or rapidly changing traffic scenarios~\cite{yang2024learninghierarchical,mao2024unsuphrl}. These works confirm the practical value of separating tactical choice from trajectory optimization. However, handcrafted decision logic remains difficult to scale in dense interaction scenes, while many hierarchical designs leave the lower-level planner only weakly parameterized by the upper layer. As a result, the planner often still behaves as an almost independent local optimizer, rather than as a tactically modulated response module.
+
+Game-theoretic decision making has therefore attracted increasing attention because it explicitly models the response-dependent nature of vehicle interaction. Hierarchical game-theoretic overtaking frameworks show that tactical decisions should be conditioned on the aggressiveness and likely response of surrounding vehicles~\cite{ji2023hierarchicalgame}. Interaction-aware overtaking and lane-change models further demonstrate the value of explicitly modeling tactical coupling, rather than treating surrounding vehicles as passive moving obstacles~\cite{cai2024overtakinggame,zhao2025layeredgame}. Recent studies have also extended game-theoretic planning to perception uncertainty and right-of-way reasoning~\cite{panahandeh2024perceptiongame}, as well as to human-in-the-loop interactive motion planning and control~\cite{bouzidi2025interactionaware}. These results confirm that tactical decision quality is response-dependent rather than action-dependent. However, two limitations remain for autonomous racing. First, most existing game-theoretic models are developed for highway lane change, overtaking, or merging, rather than repeated high-speed multi-vehicle racing. Second, even when an upper-layer game model is introduced, its output is often only loosely coupled to the lower-level trajectory optimizer. Hence, the game-theoretic structure is often not fully realized at the planning layer.
+
+In parallel, data-driven tactical decision methods have developed rapidly in recent years. Deep reinforcement learning has been used for highway lane keeping and overtaking under collision-avoidance objectives~\cite{ashwin2023drl}. Conditional imitation learning and graph-based perception have also been used for autonomous overtaking decision and motion planning~\cite{lv2025gcncil}. Recent RL-based lane-change studies have improved decision robustness through safer reward shaping and highway-specific policy design~\cite{li2025lanechangeRL,zhao2024saferl}. Other works have introduced hierarchical deep RL for multi-vehicle lane change~\cite{gao2024mvlc}, traffic-flow randomization to improve policy robustness~\cite{lin2024trafficrandomization}, and hybrid cognitive-architecture plus DRL designs for human-like lane-change strategy generation~\cite{zhou2025soar}. Meanwhile, recent racing-focused learning studies have demonstrated the potential of RL-based autonomous race driving~\cite{wang2024amrl}, super-human or champion-level racing agents in Gran Turismo~\cite{vasco2024visiongt,lee2025championgt}, and reward-design strategies for more generalizable autonomous racing policies~\cite{kunda2025rewarddesign}. These studies confirm the adaptability of learned tactical policies. Nevertheless, they also reveal a persistent gap between data-driven maneuver flexibility and structured interaction reasoning.
+
+The above review suggests a missing link. Existing local planners are strong at short-horizon feasibility but weak at explicit tactical interaction reasoning. Existing tactical decision layers can model maneuver choice, but often remain weakly coupled to the constrained local planner. Existing learning-based decision policies improve adaptability, but often lack an explicit game-theoretic tactical structure and a planner-compatible output interface. In particular, current methods rarely unify three properties within a single planning-oriented framework: explicit opponent-aware tactical reasoning, learning-based tactical adaptability, and terminal-state guidance that preserves the sustainability of subsequent local replanning. This gap is especially important in autonomous racing, where tactical opportunity and recursive planning quality are inseparable.
+
+To address these issues, this paper proposes a hierarchical game-theoretic tactical decision and local trajectory planning framework for multi-vehicle autonomous racing. At the upper layer, tactical interaction is formulated as a Stackelberg--IBR game in which the ego vehicle selects a hybrid tactical action and the surrounding vehicles respond through a conditioned follower subgame. A theory-guided reinforcement learning policy is then trained to approximate the tactical equilibrium while respecting safe action structure and response-aware value decomposition. At the lower layer, the tactical output is transformed into structured planner-guidance variables that directly shape the interaction envelope, preferred passing side, feasible corridor, terminal target set, and optimization weights of a Frenet-frame local trajectory optimizer. In this way, the upper layer determines \emph{what} maneuver should be executed, and the lower layer determines \emph{how} to realize it through a dynamically feasible local trajectory.
+
+The main contributions of this paper are summarized as follows:
+\begin{itemize}
+    \item A hybrid Stackelberg--IBR tactical game for multi-vehicle autonomous racing, with terminal recursive-planning quality embedded into the tactical value.
+    \item A theory-guided hybrid reinforcement learning policy for tactical-equilibrium approximation under safe masking, response-aware value learning, and equilibrium-inspired priors.
+    \item A tactically parameterized interface that couples the upper-layer tactical policy with the lower-layer local OCP through interaction margins, corridor shaping, terminal targeting, and cost modulation.
+\end{itemize}
+
+
+
+\section{Problem Description}
+\label{sec:problem_description}
+
+We consider a multi-vehicle autonomous racing problem on a closed track, where the ego vehicle must repeatedly generate a short-horizon trajectory that is simultaneously competitive, safe, dynamically feasible, and recursively plannable in the presence of multiple strategically interacting opponents. In contrast to conventional road-driving motion planning, the racing setting is characterized by repeated occupation conflict, rapid overtaking/defending transitions, and strong coupling between the current tactical choice and the quality of future replanning cycles. Consequently, the problem cannot be reduced to geometric collision avoidance or purely myopic local trajectory optimization, but must be formulated as a hierarchical interaction-aware planning problem.
+
+Let $\mathcal N=\{1,\dots,M\}$ denote the vehicle set and let $e\in\mathcal N$ denote the ego vehicle. At tactical update step $k$, the stacked multi-vehicle state is
+\begin{equation}
+X_k=\mathrm{col}(x_1^k,\dots,x_M^k).
+\label{eq:global_state_stack_v8}
+\end{equation}
+The race track centerline is parameterized by arc length $s$ as $\mathbf r_c(s)=[x_c(s),y_c(s)]^\top$, with tangent angle $\theta_c(s)$ and curvature $\kappa(s)=d\theta_c/ds$. A Frenet frame is attached to the centerline.
+
+The ego vehicle is modeled by the Frenet-domain point-mass state and input
+\begin{equation}
+\begin{split}
+x_e &= [s_e, V_e, n_e, \chi_e, a_{x,e}, a_{y,e}]^\top,\\
+u_e &= [j_{x,e}, j_{y,e}]^\top,
+\end{split}
+\label{eq:ego_state_input_v8}
+\end{equation}
+where $s_e$ is the curvilinear position, $V_e$ is the speed, $n_e$ is the lateral displacement, $\chi_e$ is the heading deviation with respect to the track tangent, $(a_{x,e},a_{y,e})$ are the longitudinal and lateral accelerations, and $(j_{x,e},j_{y,e})$ are the jerk-like control inputs. The continuous-time Frenet dynamics are written as
+\begin{align}
+\dot s_e &= \frac{V_e\cos\chi_e}{1-\kappa(s_e)n_e},
+\label{eq:ego_sdot_v8}\\
+\dot V_e &= a_{x,e}+\Delta_V^{\mathrm{w}}(x_e,s_e),
+\label{eq:ego_Vdot_v8}\\
+\dot n_e &= V_e\sin\chi_e,
+\label{eq:ego_ndot_v8}\\
+\dot \chi_e &= \frac{a_{y,e}}{\max(V_e,\epsilon_v)}-\kappa(s_e)\dot s_e+\Delta_\chi^{\mathrm{w}}(x_e,s_e),
+\label{eq:ego_chidot_v8}\\
+\dot a_{x,e} &= j_{x,e},
+\qquad
+\dot a_{y,e}=j_{y,e},
+\label{eq:ego_accdot_v8}
+\end{align}
+where $\epsilon_v>0$ is a small regularization constant, and $\Delta_V^{\mathrm{w}}(\cdot)$ and $\Delta_\chi^{\mathrm{w}}(\cdot)$ denote optional track-dependent correction terms caused by apparent-motion effects. In the simplest Frenet point-mass model, these correction terms are set to zero; in the implemented local planner, they are retained or neglected according to the selected modeling flags.
+
+For each opponent $j\in\mathcal N_{-e}$, the reduced state is
+\begin{equation}
+\begin{split}
+x_j &= [s_j, V_j, n_j, \chi_j]^\top,\\
+z_{ej} &= [\Delta s_{ej}, \Delta n_{ej}, \Delta v_{ej}, \Delta\chi_{ej}]^\top.
+\end{split}
+\label{eq:opponent_state_relative_v8}
+\end{equation}
+The relative components are: $\Delta s_{ej}=s_j-s_e$, $\Delta n_{ej}=n_j-n_e$, $\Delta v_{ej}=V_j-V_e$, $\Delta\chi_{ej}=\chi_j-\chi_e$.
+\label{eq:relative_components_v8}
+The stacked interaction state around the ego vehicle is denoted by
+\begin{equation}
+Z_k=\mathrm{col}(z_{ej})_{j\in\mathcal N_{-e}}.
+\label{eq:stacked_interaction_state_v8}
+\end{equation}
+
+The planning architecture is hierarchical. At the upper layer, the ego vehicle selects a hybrid tactical action
+\begin{equation}
+a_k=(d_k,c_k),\qquad d_k=(m_k,\ell_k),\qquad c_k=(\alpha_k,\rho_k),
+\label{eq:hybrid_action_problem_v8}
+\end{equation}
+where $m_k$ denotes the tactical mode, $\ell_k$ denotes the lateral tactical intention, $\alpha_k$ denotes aggressiveness, and $\rho_k$ denotes a continuous tactical-preference vector. At the lower layer, the tactical action is transformed into planner-guidance variables through
+\begin{equation}
+\vartheta_k=\mathcal T(a_k,o_k),
+\label{eq:tactical_guidance_map_v8}
+\end{equation}
+and the local trajectory planner computes
+\begin{equation}
+\xi_e^\star=\mathcal R_e(X_k;\vartheta_k).
+\label{eq:local_planner_response_v8}
+\end{equation}
+Therefore, the overall design objective is to construct a tactical layer and a tactical-to-planner interface such that the induced receding-horizon trajectory sequence remains both strategically competitive and planning-compatible.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/method_overview.pdf}
+\caption{Method overview of the proposed hierarchical framework. Panel (a) illustrates the tactical observation $o_k$ and its four components. Panel (b) summarizes the Stackelberg tactical game whose KKT--VI characterization is approximated online by an iterative best-response (IBR) loop and converted into the theory prior $\pi_{\rm th}$. Panel (c) shows the theory-guided reinforcement learning network: a shared encoder, a discrete head $\pi_\theta^{\rm d}$ filtered by the safe-set mask $\widehat{\mathcal A}_e^{\rm safe}$, a conditional continuous head $\pi_\theta^{\rm c}$, a critic $V_\phi$, and an auxiliary game-value head $\hat{\mathcal G}_\psi$. Panel (d) is the tactical mapper $\mathcal T(\cdot)$ that turns the hybrid action $a_k$ into planner-guidance variables $\vartheta_k$ (corridor, preferred line, terminal target, cost weights, and speed cap). Panel (e) is the tactically parameterized local OCP solved by ACADOS in the spatial domain with the diamond GGV envelope and warm-started shooting nodes. Panel (f) closes the loop through the multi-vehicle environment, where the resulting trajectory $\xi_e^{\star}$ is executed and the next observation $o_{k+1}$ is fed back to the tactical layer. Solid arrows denote data/signal flow, dashed brown arrows denote theory-prior regularization, and the long dashed arrow indicates the closed-loop feedback.}
+\label{fig:method_overview}
+\end{figure*}
+
+
+
+
+\section{Game-Theoretic Tactical Decision Layer for Hierarchical Autonomous Racing}
+\label{sec:method_game}
+
+This section formulates the upper layer as a dynamic noncooperative tactical game. The reason for introducing game theory is structural rather than cosmetic: in competitive racing, the value of a candidate maneuver is not determined solely by the currently visible free space, but by the response it induces in surrounding vehicles and by the terminal planning quality that it leaves for the next receding-horizon cycle. Therefore, the tactical layer must optimize over action--response pairs rather than isolated ego actions. Since the planning architecture is ego-centered, the interaction is naturally modeled by a leader--follower structure: the ego vehicle proposes a tactical maneuver, while the surrounding vehicles respond to the induced passing-side pressure, corridor occupancy, and terminal tactical geometry.
+
+\subsection{Hybrid Tactical Action, Tactical Utility, and Conditioned Continuous Follower Subgame}
+\label{subsec:tactical_game_formulation_v3}
+
+For each vehicle $i\in\mathcal N$, the tactical action is written as
+\begin{equation}
+a_i=(d_i,c_i),\qquad d_i=(m_i,\ell_i),\qquad c_i=(\alpha_i,\rho_i).
+\label{eq:hybrid_action_all_v3}
+\end{equation}
+The tactical utility of vehicle $i$ is decomposed as
+\begin{equation}
+U_i
+=
+U_i^{\mathrm{prog}}
++
+U_i^{\mathrm{race}}
++
+U_i^{\mathrm{safe}}
++
+U_i^{\mathrm{term}}
++
+U_i^{\mathrm{ctrl}}.
+\label{eq:utility_decomposition_v3}
+\end{equation}
+For the ego vehicle, the terms are instantiated as
+\begin{align}
+U_e^{\mathrm{prog}} &= w_p\Delta s_e,
+\label{eq:ego_prog_v3}\\
+U_e^{\mathrm{race}} &= w_r\sum_{j}(\Delta s_{ej}^{k+H}-\Delta s_{ej}^k),
+\label{eq:ego_race_v3}\\
+U_e^{\mathrm{safe}} &= -w_s\sum_{j}\phi_s(d_{ej},\tau_{ej}),
+\label{eq:ego_safe_v3}\\
+U_e^{\mathrm{term}} &= w_t\Phi_{\mathrm{rec}}(x_e^N,\mathcal R_e),
+\label{eq:ego_term_v3}\\
+U_e^{\mathrm{ctrl}} &= -w_c\|a_e^k-a_e^{k-1}\|^2.
+\label{eq:ego_ctrl_v3}
+\end{align}
+Here, $d_{ej}$ denotes an interaction-sensitive separation metric, $\tau_{ej}$ denotes a tactical interaction severity indicator, and $\Phi_{\mathrm{rec},e}$ measures terminal recursive-planning quality. The term $U_e^{\mathrm{term}}$ is crucial: it prevents the tactical layer from preferring an immediately aggressive action that degrades the quality of the next planning cycle.
+
+The followers are modeled analogously through
+\begin{equation}
+\begin{split}
+U_i = w_i^p\Phi_i^p + w_i^r\Phi_i^r - w_i^s\Phi_i^s\\
+\quad + w_i^t\Phi_i^t - w_i^c\Phi_i^c, \quad i\in\mathcal N_{-e}.
+\end{split}
+\label{eq:follower_utility_explicit_v3}
+\end{equation}
+where the feature functions $\Phi_i^{(\cdot)}$ encode progress, interaction advantage, tactical safety, terminal tactical posture, and tactical smoothness. Because the hybrid action contains both discrete and continuous components, direct equilibrium analysis over the full mixed discrete--continuous space is unnecessarily cumbersome. We therefore condition on a fixed discrete tactical profile
+\begin{equation}
+d=(d_e,d_{-e}),
+\label{eq:fixed_discrete_profile_v3}
+\end{equation}
+and analyze the follower interaction only over the continuous tactical variables
+\begin{equation}
+c_{-e}=\mathrm{col}(c_i)_{i\in\mathcal N_{-e}}.
+\label{eq:stacked_follower_continuous_v3}
+\end{equation}
+For each follower $i\in\mathcal N_{-e}$, the response problem is
+\begin{equation}
+\max_{c_i} U_i \quad \text{s.t.} \quad g_i\le 0, h_i=0.
+\label{eq:follower_constrained_response_v3}
+\end{equation}
+The feasible continuous set is
+\begin{equation}
+\mathcal C_i(d_i) = \{c_i\,|\, g_i\le 0, h_i=0\}.
+\label{eq:continuous_feasible_set_v3}
+\end{equation}
+and the stacked feasible set is
+\begin{equation}
+\mathcal C_{-e}(d_{-e})=\prod_{i\in\mathcal N_{-e}}\mathcal C_i(d_i).
+\label{eq:stacked_feasible_set_v3}
+\end{equation}
+Equation~\eqref{eq:follower_constrained_response_v3} makes explicit that follower response is itself a constrained optimization problem rather than a hand-designed reactive rule. This is precisely why a game-theoretic treatment is necessary: the surrounding vehicles are neither static obstacles nor independent responders, but strategically coupled agents whose tactical adjustments interact through shared occupancy and safety structure.
+
+\subsection{Optimality Conditions, VI Representation, and IBR Approximation}
+\label{subsec:equilibrium_approximation_v3}
+
+For follower $i$, the Lagrangian is
+\begin{equation}
+\mathcal L_i = U_i - \lambda_i^\top g_i - \mu_i^\top h_i.
+\label{eq:lagrangian_v3}
+\end{equation}
+where $\lambda_i$ and $\mu_i$ are the Lagrange multipliers associated with the inequality and equality constraints, respectively. Under standard regularity conditions, if $c_i^\star$ is a local optimum of \eqref{eq:follower_constrained_response_v3}, then there exist multipliers $(\lambda_i^\star,\mu_i^\star)$ satisfying the KKT system
+\begin{equation}
+\nabla_{c_i}\mathcal L_i(c_i^\star,\lambda_i^\star,\mu_i^\star)=0,\qquad
+g_i(\cdot)\le 0,\qquad
+h_i(\cdot)=0,
+\label{eq:kkt_compact_v3_line1}
+\end{equation}
+\begin{equation}
+\lambda_i^\star\ge 0,\qquad
+\lambda_i^{\star\top}g_i(\cdot)=0.
+\label{eq:kkt_compact_v3_line2}
+\end{equation}
+In expanded form, the stationarity condition reads
+\begin{equation}
+\nabla_{c_i}U_i
+-
+\big(\nabla_{c_i}g_i\big)^\top\lambda_i^\star
+-
+\big(\nabla_{c_i}h_i\big)^\top\mu_i^\star
+=0.
+\label{eq:kkt_stationarity_expanded_v3}
+\end{equation}
+The KKT system gives a precise optimization-theoretic meaning to a follower best response: the response is a constrained local optimum balancing tactical gain and admissibility, rather than a heuristic adjustment rule.
+
+Because the follower responses are coupled through $c_{-i}$, the conditioned continuous follower subgame is not a collection of independent optimizations. To represent the coupled equilibrium, define the pseudo-gradient mapping
+\begin{equation}
+G_c(c_{-e};d,c_e)
+=
+\mathrm{col}\!\left(
+-\nabla_{c_i}U_i(z_i,d,c_e,c_i,c_{-i})
+\right)_{i\in\mathcal N_{-e}}.
+\label{eq:pseudogradient_v3}
+\end{equation}
+Then a conditioned continuous follower equilibrium $c_{-e}^\star$ satisfies the variational inequality
+\begin{equation}
+\left\langle
+G_c(c_{-e}^\star;d,c_e),\;
+c_{-e}-c_{-e}^\star
+\right\rangle
+\ge 0,
+\qquad
+\forall c_{-e}\in\mathcal C_{-e}(d_{-e}).
+\label{eq:vi_v3}
+\end{equation}
+Equation~\eqref{eq:vi_v3} identifies the follower layer as a coupled equilibrium problem rather than as a set of independent tactical rules. This is the second reason why game theory is introduced: tactical decision quality depends on coupled response structure, not merely on nominal free-space geometry.
+
+Solving \eqref{eq:vi_v3} exactly online is computationally undesirable because the tactical layer must remain synchronized with repeated receding-horizon planning. We therefore adopt an iterative best-response (IBR) approximation
+\begin{equation}
+c_i^{(\nu+1)}
+\in
+\arg\max_{c_i\in\mathcal C_i(d_i)}
+U_i(z_i,d,c_e,c_i,c_{-i}^{(\nu)}),
+\qquad
+i\in\mathcal N_{-e},
+\label{eq:ibr_update_v3}
+\end{equation}
+and, if the sequence converges, define
+\begin{equation}
+c_{-e}^{\mathrm{IBR}\star}(d,c_e)
+=
+\lim_{\nu\rightarrow\infty} c_{-e}^{(\nu)}.
+\label{eq:ibr_limit_v3}
+\end{equation}
+Thus, the Stackelberg structure supplies the strategic model, the VI form supplies the equilibrium target, and IBR supplies the online-deployable approximation.
+
+\subsection{Safe Tactical Set, Robust Tactical Value, and Upper-Layer Decision}
+\label{subsec:leader_problem_v3}
+
+Not every ego tactical action should be considered admissible. We define a safe tactical set
+\begin{equation}
+\mathcal A_e^{\mathrm{safe}}(o_k)\subseteq \mathcal A_e,
+\label{eq:safe_action_set_v3}
+\end{equation}
+which excludes tactically unsafe, corridor-incompatible, or planner-destructive actions. Around the nominal IBR follower response, we define a local response neighborhood
+\begin{equation}
+\mathfrak R_{-e}(d,c_e)
+=
+\left\{
+c_{-e}\in\mathcal C_{-e}(d_{-e})
+\;\middle|\;
+\|c_{-e}-c_{-e}^{\mathrm{IBR}\star}(d,c_e)\|\le \delta
+\right\},
+\label{eq:response_neighborhood_v3}
+\end{equation}
+where $\delta>0$ is a robustness radius. The ego action is then evaluated through the robust tactical value
+\begin{equation}
+\underline{\mathcal V}_e(d,c_e)
+=
+\min_{c_{-e}\in\mathfrak R_{-e}(d,c_e)}
+U_e\!\left((d_e,c_e),(d_{-e},c_{-e})\right).
+\label{eq:robust_tactical_value_v3}
+\end{equation}
+The role of \eqref{eq:robust_tactical_value_v3} is to avoid tactical decisions that are only nominally good under a fragile single-response prediction. Instead, the ego prefers actions that remain favorable under a local set of plausible follower reactions. Therefore, the upper-layer tactical decision problem becomes
+\begin{equation}
+a_e^{k,\star}
+\in
+\arg\max_{(d_e,c_e)\in\mathcal A_e^{\mathrm{safe}}(o_k)}
+\underline{\mathcal V}_e(d,c_e).
+\label{eq:ego_tactical_problem_v3}
+\end{equation}
+Equation~\eqref{eq:ego_tactical_problem_v3} is the central statement of the tactical layer: the ego selects the safe hybrid tactical action that maximizes robust interaction-aware value after accounting for induced opponent response and terminal recursive-planning quality.
+
+\begin{proposition}[Existence of a Well-Defined Tactical Decision]
+\label{prop:tactical_existence}
+Assume that, for each fixed discrete tactical profile $d$, the conditioned continuous follower feasible set $\mathcal C_{-e}(d_{-e})$ is nonempty, compact, and convex, the follower utilities $U_i(z_i,d,c_e,c_i,c_{-i})$ are continuous in all arguments and concave in $c_i$, and the pseudo-gradient mapping $G_c(c_{-e};d,c_e)$ is strongly monotone on $\mathcal C_{-e}(d_{-e})$. Assume further that the safe tactical set $\mathcal A_e^{\mathrm{safe}}(o_k)$ is nonempty and compact. Then, for each tactical observation $o_k$:
+\begin{enumerate}
+    \item the conditioned continuous follower subgame admits a unique equilibrium $c_{-e}^{\star}(d,c_e)$;
+    \item the robust tactical value $\underline{\mathcal V}_e(d,c_e)$ is well defined on $\mathcal A_e^{\mathrm{safe}}(o_k)$;
+    \item the upper-layer tactical decision problem in \eqref{eq:ego_tactical_problem_v3} admits at least one maximizer.
+\end{enumerate}
+\end{proposition}
+
+\begin{proof}
+Under the stated assumptions, strong monotonicity of $G_c(c_{-e};d,c_e)$ implies uniqueness of the solution to the variational inequality in \eqref{eq:vi_v3} on the compact convex set $\mathcal C_{-e}(d_{-e})$. Therefore, the conditioned continuous follower equilibrium $c_{-e}^{\star}(d,c_e)$ exists and is unique for each admissible $(d,c_e)$. Since $\mathfrak R_{-e}(d,c_e)$ in \eqref{eq:response_neighborhood_v3} is a nonempty compact neighborhood of the nominal follower response and $U_e((d_e,c_e),(d_{-e},c_{-e}))$ is continuous, the minimum in \eqref{eq:robust_tactical_value_v3} exists, which makes $\underline{\mathcal V}_e(d,c_e)$ well defined. Finally, because $\mathcal A_e^{\mathrm{safe}}(o_k)$ is compact and $\underline{\mathcal V}_e(d,c_e)$ is continuous on this set, the maximization problem \eqref{eq:ego_tactical_problem_v3} admits at least one maximizer by the Weierstrass theorem.
+\end{proof}
+
+
+
+
+\section{Theory-Guided Reinforcement Learning Approximation of the Tactical Equilibrium}
+\label{sec:method_rl}
+
+The exact online solution of the upper-layer tactical decision problem in \eqref{eq:ego_tactical_problem_v3} is computationally expensive, because each tactical candidate must be evaluated together with follower-response approximation and planner-level terminal-quality assessment. We therefore introduce a theory-guided reinforcement learning approximation. The role of learning here is not to replace the Stackelberg--IBR tactical game, but to amortize its repeated online solution while preserving its strategic semantics, safety constraints, and planner-oriented terminal logic. Accordingly, the learning problem is constructed as a policy approximation problem whose target remains the robust tactical decision induced by the upper-layer game.
+
+\subsection{POMDP Formulation of the Tactical Decision Process}
+\label{subsec:pomdp_formulation_v5}
+
+Because the ego vehicle does not directly observe the full latent multi-vehicle tactical state, the learning problem is formulated as a partially observed Markov decision process
+\begin{equation}
+\mathcal M=
+\left(
+\mathcal O,\mathcal A,\mathcal P,\tilde r,\gamma,\rho_0
+\right),
+\label{eq:pomdp_tuple_v5}
+\end{equation}
+where $\mathcal O$ is the tactical observation space, $\mathcal A$ is the hybrid tactical action space, $\mathcal P$ is the observation-level transition kernel induced by the simulator and the lower-layer planner, $\tilde r$ is the theory-guided reward, $\gamma\in(0,1)$ is the discount factor, and $\rho_0$ is the initial tactical-state distribution.
+
+At tactical step $k$, the observation is
+\begin{equation}
+o_k = (o_k^e, o_k^i, o_k^t, o_k^m),
+\label{eq:observation_decomposition_v5}
+\end{equation}
+Representative instantiations:
+\begin{equation}
+\begin{split}
+o_k^e &= [s_e^k, V_e^k, n_e^k, \chi_e^k, a_x^k, a_y^k]^\top,\\
+o_k^i &= \mathrm{col}(z_{ej}^k, \hat{z}_{ej}^{k+1:k+H}), \\
+o_k^t &= [\kappa(s), w_L, w_R, \kappa(s+\Delta s_1), \ldots, \kappa_q]^\top.
+\end{split}
+\label{eq:obs_track_v5}
+\end{equation}
+and
+\begin{equation}
+o_k^{\mathrm{mem}}
+=
+\begin{bmatrix}
+a_{k-1}^\top &
+\vartheta_{k-1}^\top &
+\varsigma_{k-1}
+\end{bmatrix}^{\!\top},
+\label{eq:obs_memory_v5}
+\end{equation}
+where $\mathcal N_{-e}^{\mathrm{sel}}$ denotes the tactically relevant subset of nearby opponents, $z_{ej}^k$ is defined in \eqref{eq:opponent_state_relative_v8}, and $\varsigma_{k-1}$ summarizes planning quality indicators such as feasibility, slack usage, or solver health.
+
+The action remains identical to the upper-layer tactical-game decision:
+\begin{equation}
+a_k=(d_k,c_k),\qquad d_k=(m_k,\ell_k),\qquad c_k=(\alpha_k,\rho_k),
+\label{eq:hybrid_action_rl_v5}
+\end{equation}
+with the admissibility constraint
+\begin{equation}
+a_k\in\mathcal A_e^{\mathrm{safe}}(o_k)\subseteq \mathcal A_e.
+\label{eq:safe_action_constraint_v5}
+\end{equation}
+Hence, the policy is not trained to produce low-level controls or abstract maneuver tokens, but the same structured hybrid tactical action that appears in the Stackelberg--IBR tactical game.
+
+Given $a_k$, the tactical mapping generates planner-guidance variables
+\begin{equation}
+\vartheta_k=\mathcal T(a_k,o_k),
+\label{eq:rl_tactical_mapping_v5}
+\end{equation}
+and the lower-layer tactically parameterized local OCP computes
+\begin{equation}
+\xi_e^\star=\mathcal R_e(X_k;\vartheta_k).
+\label{eq:rl_planner_response_v5}
+\end{equation}
+The environment transition is
+\begin{equation}
+X_{k+1}\sim\mathcal P_X(\cdot|X_k,a_k,\xi_e^\star), \quad o_{k+1}\sim\mathcal P_O(\cdot|X_{k+1}).
+\label{eq:transition_decomposition_v5}
+\end{equation}
+which yields the observation-level kernel
+\begin{equation}
+o_{k+1}\sim\mathcal P(\cdot\mid o_k,a_k).
+\label{eq:observation_transition_v5}
+\end{equation}
+
+The discounted policy objective is
+\begin{equation}
+J(\pi_\theta)
+=
+\mathbb E_{\pi_\theta,\mathcal P}
+\!\left[
+\sum_{k=0}^{\infty}\gamma^k \tilde r_k
+\right].
+\label{eq:discounted_objective_v5}
+\end{equation}
+The corresponding value functions are
+\begin{equation}
+V^\pi(o_k)
+=
+\mathbb E_{\pi,\mathcal P}
+\!\left[
+\sum_{t=0}^{\infty}\gamma^t \tilde r_{k+t}
+\middle|\, o_k
+\right],
+\label{eq:state_value_v5}
+\end{equation}
+\begin{equation}
+Q^\pi(o_k,a_k)
+=
+\mathbb E_{\pi,\mathcal P}
+\!\left[
+\sum_{t=0}^{\infty}\gamma^t \tilde r_{k+t}
+\middle|\, o_k,a_k
+\right],
+\label{eq:action_value_v5}
+\end{equation}
+and
+\begin{equation}
+A^\pi(o_k,a_k)=Q^\pi(o_k,a_k)-V^\pi(o_k).
+\label{eq:advantage_v5}
+\end{equation}
+The learning target is not an arbitrary reward-maximizing tactical policy, but an approximation of the robust tactical decision map
+\begin{equation}
+a_k^\star
+\in
+\arg\max_{a_k\in\mathcal A_e^{\mathrm{safe}}(o_k)}
+\underline{\mathcal V}_e(a_k\mid o_k),
+\label{eq:equilibrium_target_v5}
+\end{equation}
+where $\underline{\mathcal V}_e(a_k\mid o_k)$ is the observation-conditioned shorthand of the robust tactical value in \eqref{eq:robust_tactical_value_v3}. Therefore, the reinforcement learning problem remains structurally anchored to the tactical-game problem rather than detached from it.
+
+\subsection{Theory-Guided Policy, Reward, and Learning Objective}
+\label{subsec:policy_reward_objective_v5}
+
+The policy is parameterized in hybrid form as
+\begin{equation}
+\pi_\theta(a_k\mid o_k)
+=
+\pi_\theta^{\mathrm d}(d_k\mid o_k)\,
+\pi_\theta^{\mathrm c}(c_k\mid d_k,o_k),
+\label{eq:hybrid_policy_v5}
+\end{equation}
+where $\pi_\theta^{\mathrm d}$ is the discrete tactical branch and $\pi_\theta^{\mathrm c}$ is the conditional continuous tactical branch. A critic $V_\phi(o_k)$ is used to approximate \eqref{eq:state_value_v5}, and an auxiliary head $\hat{\mathcal G}_\psi(o_k,a_k)$ is introduced to approximate the robust tactical value.
+
+The reward decomposes as
+\begin{equation}
+\tilde r_k = r_k + r_k^{\mathrm{tex}}, \quad r_k = \beta_p r_k^p + \beta_r r_k^r + \beta_s r_k^s + \beta_t r_k^t + \beta_c r_k^c.
+\label{eq:reward_total_v5}
+\end{equation}
+with
+\begin{align}
+r_k^{\mathrm{prog}} &\propto \Delta s_e,
+\label{eq:reward_prog_v5}\\
+r_k^{\mathrm{race}} &\propto \sum_{j\in\mathcal N_{-e}}
+\left(\Delta s_{ej}^{k+H}-\Delta s_{ej}^{k}\right),
+\label{eq:reward_race_v5}\\
+r_k^{\mathrm{safe}} &\propto -\sum_{j\in\mathcal N_{-e}}\phi_{\mathrm{safe}}(d_{ej},\tau_{ej}),
+\label{eq:reward_safe_v5}\\
+r_k^{\mathrm{term}} &\propto \Phi_{\mathrm{rec},e}\!\left(x_e^N,\mathcal R_e(X_k;\vartheta_k)\right),
+\label{eq:reward_term_v5}\\
+r_k^{\mathrm{ctrl}} &\propto -\|a_e^k-a_e^{k-1}\|^2.
+\label{eq:reward_ctrl_v5}
+\end{align}
+This reward construction preserves the same strategic decomposition that defines the tactical game, so that learning remains consistent with the upper-layer decision structure.
+
+The tactical game also induces a structured prior
+\begin{equation}
+\pi_{\mathrm{th}}(a_k\mid o_k)
+=
+\pi_{\mathrm{th}}^{\mathrm d}(d_k\mid o_k)\,
+\pi_{\mathrm{th}}^{\mathrm c}(c_k\mid d_k,o_k),
+\label{eq:theory_prior_v5}
+\end{equation}
+where the discrete prior is derived from robust tactical value ranking and the continuous prior from theory-consistent tactical parameters. The corresponding regularization terms are
+\begin{equation}
+\mathcal L_{\mathrm{prior}}^{\mathrm d}
+=
+D_{\mathrm{KL}}
+\!\left(
+\pi_\theta^{\mathrm d}(\cdot\mid o_k)
+\,\|\, 
+\pi_{\mathrm{th}}^{\mathrm d}(\cdot\mid o_k)
+\right),
+\label{eq:prior_discrete_v5}
+\end{equation}
+\begin{equation}
+\mathcal L_{\mathrm{prior}}^{\mathrm c}
+=
+\left\|
+\mu_\theta^{\mathrm c}(d_k,o_k)-c_{\mathrm{th}}^\star(d_k,o_k)
+\right\|_{W_c}^2.
+\label{eq:prior_continuous_v5}
+\end{equation}
+
+To preserve tactical admissibility during exploration, an online approximation of the safe tactical set,
+\begin{equation}
+\widehat{\mathcal A}_e^{\mathrm{safe}}(o_k),
+\label{eq:approx_safe_set_v5}
+\end{equation}
+is used to mask invalid discrete tactical modes and clip infeasible continuous outputs. This yields the masked discrete policy
+\begin{equation}
+\tilde\pi_\theta^{\mathrm d}(d_k\mid o_k)
+=
+\frac{
+\pi_\theta^{\mathrm d}(d_k\mid o_k)\,\mathbf 1[d_k\in \widehat{\mathcal D}_e^{\mathrm{safe}}(o_k)]
+}{
+\sum_{\bar d}\pi_\theta^{\mathrm d}(\bar d\mid o_k)\,\mathbf 1[\bar d\in \widehat{\mathcal D}_e^{\mathrm{safe}}(o_k)]
+},
+\label{eq:masked_policy_v5}
+\end{equation}
+where $\widehat{\mathcal D}_e^{\mathrm{safe}}(o_k)$ denotes the discrete projection of the approximate safe tactical set. This mechanism improves sample efficiency by eliminating infeasible tactical branches before exploration.
+
+The auxiliary tactical-value head is trained through
+\begin{equation}
+\hat{\mathcal G}_\psi \approx \underline{\mathcal V}_e, \quad \mathcal L}_{\mathrm{game}} = (\hat{\mathcal G}_\psi - \underline{\mathcal V}_e)^2.
+\label{eq:auxiliary_game_value_v5}
+\end{equation}
+This auxiliary objective improves critic-side credit assignment and keeps the learned policy anchored to the robust tactical value.
+
+To improve early training efficiency, a trust-guided exploration weight is introduced:
+\begin{equation}
+w_{\mathrm{trust}}(o_k,a_k)
+=
+\exp\!\left(
+-\frac{
+\|a_k-\mu_{\mathrm{th}}(o_k)\|_{W_{\mathrm{tr}}}^2
+}{\tau_{\mathrm{tr}}}
+\right),
+\label{eq:trust_weight_v5}
+\end{equation}
+and the trust-exploration bonus is defined as
+\begin{equation}
+r_k^{\mathrm{tex}}
+=
+\beta_{\mathrm{tex}}\,
+w_{\mathrm{trust}}(o_k,a_k)\,
+\nu_\omega(o_k,a_k),
+\label{eq:trust_bonus_v5}
+\end{equation}
+where $\nu_\omega(o_k,a_k)$ is a bounded novelty score. This encourages exploration in regions that are novel yet still close to the theory-guided tactical manifold.
+
+Using PPO, the clipped loss is
+\begin{equation}
+\mathcal L}_{\mathrm{PPO}} = -\mathbb E[\min(r^\theta \hat A, \mathrm{clip}(r^\theta,1\pm\epsilon)\hat A)].
+\label{eq:ppo_loss_v5}
+\end{equation}
+where
+\begin{equation}
+r_k^\theta
+=
+\frac{\pi_\theta(a_k\mid o_k)}{\pi_{\theta_{\mathrm{old}}}(a_k\mid o_k)}
+\label{eq:importance_ratio_v5}
+\end{equation}
+is the importance ratio. Generalized advantage estimation is
+\begin{equation}
+\hat A_k = \sum_l(\gamma\lambda)^l\delta_{k+l}, \quad \delta_k = \tilde r_k + \gamma V(o_{k+1}) - V(o_k).
+\label{eq:gae_v5}
+\end{equation}
+The final objective is
+\begin{equation}
+\mathcal L
+=
+\mathcal L_{\mathrm{PPO}}
++
+\lambda_d \mathcal L_{\mathrm{prior}}^{\mathrm d}
++
+\lambda_c \mathcal L_{\mathrm{prior}}^{\mathrm c}
++
+\lambda_g \mathcal L_{\mathrm{game}}
++
+\lambda_v \mathcal L_{\mathrm{value}}
+-
+\lambda_{\mathrm H}\mathcal H(\pi_\theta),
+\label{eq:overall_rl_loss_v5}
+\end{equation}
+with
+\begin{equation}
+\mathcal L_{\mathrm{value}}
+=
+\left(
+V_\phi(o_k)-\hat V_k^{\mathrm{tar}}
+\right)^2.
+\label{eq:value_loss_v5}
+\end{equation}
+Therefore, the learned policy is not a generic black-box tactical predictor; it is an equilibrium-oriented policy approximation regularized by theory priors, protected by safe masking, supported by auxiliary tactical value learning, and accelerated by trust-guided exploration.
+
+\subsection{Training and Inference Procedure}
+\label{subsec:algorithm_rl}
+
+The complete training and inference pipeline is summarized in Algorithm~\ref{alg:theory_guided_rl}. During interaction, the policy outputs a hybrid tactical action, which is first filtered by the approximate safe tactical set, then converted into planner-guidance variables through $\mathcal T(\cdot)$, and finally executed through the lower-layer tactically parameterized local OCP. The resulting transition is stored for PPO-style policy improvement together with theory-guided regularization and auxiliary tactical-value learning.
+
+\begin{algorithm}[t]
+\caption{Theory-Guided Reinforcement Learning Approximation of the Tactical Equilibrium}
+\label{alg:theory_guided_rl}
+\begin{algorithmic}[1]
+\State \textbf{Input:} simulator/environment, initial policy parameters $\theta$, critic parameters $\phi$, auxiliary parameters $\psi$
+\State \textbf{Initialize:} replay buffer $\mathcal B$, theory-guided prior $\pi_{\mathrm{th}}$, tactical mapper $\mathcal T(\cdot)$
+\For{each training iteration}
+    \State Reset tactical scenario and obtain initial observation $o_0$
+    \For{$k=0,\dots,K-1$}
+        \State Construct approximate safe tactical set $\widehat{\mathcal A}_e^{\mathrm{safe}}(o_k)$
+        \State Sample discrete tactical action $d_k\sim \tilde\pi_\theta^{\mathrm d}(\cdot\mid o_k)$ using the masked policy in \eqref{eq:masked_policy_v5}
+        \State Sample continuous tactical action $c_k\sim \pi_\theta^{\mathrm c}(\cdot\mid d_k,o_k)$ and project it into its admissible range
+        \State Form hybrid tactical action $a_k=(d_k,c_k)$
+        \State Compute planner-guidance variables $\vartheta_k=\mathcal T(a_k,o_k)$
+        \State Solve the lower-layer local OCP $\xi_e^\star=\mathcal R_e(X_k;\vartheta_k)$
+        \State Execute $\xi_e^\star$, observe $o_{k+1}$ and compute reward $\tilde r_k$ using \eqref{eq:reward_total_v5}
+        \State Evaluate $\hat{\mathcal G}_\psi(o_k,a_k)$ and store $(o_k,a_k,\tilde r_k,o_{k+1})$ in $\mathcal B$
+    \EndFor
+    \State Compute advantage estimates $\hat A_k$ using \eqref{eq:gae_v5}
+    \State Update actor parameters $\theta$ by minimizing \eqref{eq:overall_rl_loss_v5}
+    \State Update critic parameters $\phi$ using \eqref{eq:value_loss_v5}
+    \State Update auxiliary value parameters $\psi$ using \eqref{eq:auxiliary_game_value_v5}
+\EndFor
+\State \textbf{Inference:} given $o_k$, compute $a_k\sim\pi_\theta(\cdot\mid o_k)$, obtain $\vartheta_k=\mathcal T(a_k,o_k)$, and execute $\xi_e^\star=\mathcal R_e(X_k;\vartheta_k)$
+\end{algorithmic}
+\end{algorithm}
+
+
+
+\section{Tactically Parameterized Local Trajectory Planning}
+\label{sec:method_local_planning}
+
+The lower layer converts the tactical decision into an executable receding-horizon trajectory. Its role is not to re-solve the upper-layer tactical game, but to realize the selected tactical intent through a dynamically feasible finite-horizon optimal control problem. In the proposed framework, the upper-layer tactical output is injected into the local planner through structured planner-guidance variables, so that the tactical decision reshapes not only the preferred path geometry, but also the feasible corridor, effective interaction margins, terminal target, and cost emphasis of the lower-layer optimization. In implementation, the local planner is instantiated as an ACADOS-based spatial-domain OCP solved online with warm-starting and stage-wise constraint updates.
+
+Importantly, this section does not introduce a new vehicle model. Instead, it uses the Frenet-domain point-mass model in Section~\ref{sec:problem_description} and reformulates it with respect to the curvilinear coordinate $s$, which is adopted as the independent variable of the local OCP.
+
+\subsection{Spatial-Domain Local OCP Formulation and Implemented Constraints}
+\label{subsec:local_ocp_formulation_v8}
+
+The planner-guidance vector is
+\begin{equation}
+\vartheta_k = (d_{s}^k, d_{n}^k, \eta_k, c_k, \Gamma_k, x_N, W_k, \Lambda_k).
+\label{eq:planner_guidance_v8}
+\end{equation}
+where the components encode tactically modulated interaction margins, passing-side preference, corridor reference, terminal target information, and lower-layer cost modulation. Given $(X_k, \vartheta_k)$, the local OCP is
+\begin{equation}
+\mathcal R_e(X_k;\vartheta_k) = \arg\min J_e^L \quad \text{s.t.} \quad \xi_e\in\mathcal F_e.
+\label{eq:lower_ocp_v8}
+\end{equation}
+where $\xi_e=\{x_i,u_i\}_{i=0}^{N}$ denotes the local solution over the horizon.
+
+The planner is transcribed in the spatial domain over a horizon of length $L_h$ with $N$ shooting intervals and spatial step
+\begin{equation}
+\Delta s=\frac{L_h}{N}.
+\label{eq:spatial_step_v8}
+\end{equation}
+The augmented state and control are
+\begin{equation}
+\begin{split}
+x_i &= [s_i, V_i, n_i, \chi_i, a_x, a_y, t]^\top,\\
+u_i &= [j_x, j_y, \epsilon_V]^\top.
+\end{split}
+\label{eq:planner_state_input_v8}
+\end{equation}
+where $t_i$ is appended to the state in order to recover elapsed time along the spatial horizon, and $\epsilon_{V,i}$ is a speed-relaxation variable.
+
+Using the continuous-time model in \eqref{eq:ego_sdot_v8}--\eqref{eq:ego_accdot_v8}, let
+\begin{equation}
+\dot s=\frac{V\cos\chi}{1-n\Omega_z(s)}
+\label{eq:sdot_spatial_v8}
+\end{equation}
+denote the longitudinal progression rate. Then the reduced state
+\begin{equation}
+\bar x(s)=
+\begin{bmatrix}
+V(s) & n(s) & \chi(s) & a_x(s) & a_y(s) & t(s)
+\end{bmatrix}^{\!\top}
+\label{eq:reduced_spatial_state_v8}
+\end{equation}
+evolves with respect to $s$ according to
+\begin{equation}
+\frac{d\bar x}{ds}
+=
+\begin{bmatrix}
+\dfrac{a_x}{\dot s} + \Delta_V^{\mathrm{w}}\\[1.0ex]
+\dfrac{V\sin\chi}{\dot s}\\[1.0ex]
+\dfrac{a_y}{V\dot s}-\Omega_z(s)+\Delta_\chi^{\mathrm{w}}\\[1.0ex]
+\dfrac{j_x}{\dot s}\\[1.0ex]
+\dfrac{j_y}{\dot s}\\[1.0ex]
+\dfrac{1}{\dot s}
+\end{bmatrix},
+\label{eq:spatial_dynamics_compact_v8}
+\end{equation}
+where $\Delta_V^{\mathrm{w}}$ and $\Delta_\chi^{\mathrm{w}}$ are exactly the track-dependent apparent-motion corrections already introduced in Section~\ref{sec:problem_description}. In componentwise form,
+\begin{align}
+\frac{dV}{ds} &= \frac{a_x}{\dot s} + \Delta_V^{\mathrm{w}},
+\label{eq:spatial_dyn_V_v8}\\
+\frac{dn}{ds} &= \frac{V\sin\chi}{\dot s},
+\label{eq:spatial_dyn_n_v8}\\
+\frac{d\chi}{ds} &= \frac{a_y}{V\dot s}-\Omega_z(s)+\Delta_\chi^{\mathrm{w}},
+\label{eq:spatial_dyn_chi_v8}\\
+\frac{da_x}{ds} &= \frac{j_x}{\dot s},\qquad
+\frac{da_y}{ds} = \frac{j_y}{\dot s},
+\label{eq:spatial_dyn_acc_v8}\\
+\frac{dt}{ds} &= \frac{1}{\dot s}.
+\label{eq:spatial_dyn_t_v8}
+\end{align}
+After discretization over the spatial step $\Delta s$, the local OCP uses
+\begin{equation}
+x_{i+1}=f_{\Delta s}(x_i,u_i;\kappa(s_i)),
+\qquad i=0,\dots,N-1.
+\label{eq:discrete_ocp_dynamics_v8}
+\end{equation}
+
+The feasible set is
+\begin{equation}
+\mathcal F_e = \{\xi_e \,|\, x_{i+1}=f(x_i,u_i), c^{bx}\le 0, c^g\le 0, c^h\le 0\}.
+\label{eq:planner_feasible_set_v8}
+\end{equation}
+where the three implemented constraint groups correspond to state bounds, polytopic speed constraints, and nonlinear GGV constraints, respectively.
+
+The initial state is hard constrained as
+\begin{equation}
+x_0=
+\begin{bmatrix}
+s_0 & V_0 & n_0 & \chi_0 & a_{x,0} & a_{y,0} & 0
+\end{bmatrix}^{\!\top},
+\label{eq:initial_state_v8}
+\end{equation}
+which is enforced by fixing both the lower and upper state bounds of the first shooting node to the measured state. Box constraints on lateral displacement and heading are
+\begin{equation}
+n_{i,\min}^k \le n_i \le n_{i,\max}^k, \quad -\pi/2 \le \chi_i \le \pi/2.
+\label{eq:state_box_constraints_v8}
+\end{equation}
+The stage-wise lateral bounds are
+\begin{equation}
+\begin{split}
+n_{i,\min}^k &= w_R + b_v/2 + d_s,\\
+n_{i,\max}^k &= w_L - b_v/2 - d_s.
+\end{split}
+\label{eq:lateral_bounds_v8}
+\end{equation}
+The lateral boundary is implemented as a soft state constraint:
+\begin{equation}
+n_{i,\min}^k-\epsilon_{n,i}\le n_i\le n_{i,\max}^k+\epsilon_{n,i},
+\qquad
+\epsilon_{n,i}\ge 0.
+\label{eq:soft_track_bounds_v8}
+\end{equation}
+
+The speed limit is implemented through a polytopic constraint coupling the state and the relaxation input:
+\begin{equation}
+0\le V_i-\epsilon_{V,i}\le V_{\max}^k,
+\qquad i=0,\dots,N-1,
+\label{eq:polytopic_speed_constraint_v8}
+\end{equation}
+with
+\begin{equation}
+0\le \epsilon_{V,i}\le V_{\mathrm{exceed}}^k,
+\qquad
+V_{\mathrm{exceed}}^k:=\max(0,V_0-V_{\max}^k).
+\label{eq:epsilonV_bound_v8}
+\end{equation}
+Thus, speed relaxation is activated only when the current speed exceeds the admissible upper bound.
+
+The GGV constraints are
+\begin{equation}
+\begin{split}
+0 &\le a_{x,\max}-\tilde a_x,\\
+0 &\le a_{y,\max}-|\tilde a_y|,\\
+0 &\le |a_{x,\min}|\max(1-\min(|\tilde a_y|/a_{y,\max},1)^p,10^{-3})^{1/p}-|\tilde a_x|.
+\end{split}
+\label{eq:gg_diamond_3_v8}
+\end{equation}
+These three inequalities are softened by GGV-related slack variables, which are extracted in the implementation as
+\begin{equation}
+\epsilon_{a_x,i},\qquad
+\epsilon_{a_y,i},\qquad
+\epsilon_{a_{xy},i}.
+\label{eq:gg_slacks_v8}
+\end{equation}
+
+In the present implementation, tactical interaction with opponent vehicles is realized primarily through corridor shaping, stage-wise feasible-bound updates, and tactical reference guidance contained in $\vartheta_k$, rather than through an additional explicitly coded nonlinear collision-avoidance constraint inside the ACADOS model. Therefore, the upper layer influences the lower-level interaction behavior mainly by changing the effective lateral corridor, the passing side, and the target posture along the horizon.
+
+\subsection{Corridor Guidance, Objective Construction, Warm Start, and Online Execution}
+\label{subsec:local_execution_v8}
+
+After track shrinkage and tactical corridor shaping, the stage-wise feasible corridor is represented as
+\begin{equation}
+\mathcal C_i^k=[n_{i,\min}^k,n_{i,\max}^k],
+\qquad
+n_{i,\mathrm{pref}}^k=c_k^{\mathrm{corr}}(s_i)\in\mathcal C_i^k.
+\label{eq:tactical_corridor_v8}
+\end{equation}
+Thus, the tactical layer does not merely suggest a maneuver label; it directly reshapes the geometric region that the local solver is encouraged or allowed to occupy.
+
+The terminal target set is
+\begin{equation}
+\Gamma_k^t = \{x_N \,|\, \underline{x}_k \le x_N \le \bar{x}_k\}.
+\label{eq:terminal_target_set_v8}
+\end{equation}
+Terminal components: $n_{N}^{ref} = c_k(s_N) + \delta_k$, $V_N^{ref} = V_{nom} + \Delta V_k$.
+\label{eq:terminal_ref_components_v8}
+This is the lower-layer realization of terminal recursive-planning guidance: the tactical layer explicitly influences where and how the local trajectory should terminate.
+
+The local cost is
+\begin{equation}
+J_e^L = \lambda_p J^p + \lambda_s J^s + \lambda_i J^i + \lambda_t J^t.
+\label{eq:local_objective_v8}
+\end{equation}
+where
+\begin{equation}
+\Lambda_k^{\mathrm{cost}}
+=
+\mathrm{diag}
+\big(
+\lambda_{\mathrm{prog}}^k,\lambda_{\mathrm{smooth}}^k,\lambda_{\mathrm{int}}^k,\lambda_{\mathrm{term}}^k
+\big).
+\label{eq:cost_modulation_matrix_v8}
+\end{equation}
+In the current ACADOS implementation, however, the stage cost is supplied as an \emph{external cost}. The implemented stage cost is
+\begin{equation}
+\ell_i = \frac{1}{\dot s} + w_j(\frac{j_x}{\dot s})^2 + w_j(\frac{j_y}{\dot s})^2 + w_\Omega(\dot\Omega_z)^2 + w_\epsilon\frac{\epsilon_V}{L_h\dot s}.
+\label{eq:implemented_stage_cost_v8}
+\end{equation}
+where
+\begin{equation}
+\dot\Omega_{z,i}=\Omega_z(s_i)+\frac{d\chi_i}{ds}.
+\label{eq:dOmega_cost_term_v8}
+\end{equation}
+Equation~\eqref{eq:implemented_stage_cost_v8} shows that the current implementation is primarily time-optimal, while being regularized by jerk penalties, curvature-rate-related penalties, and speed-relaxation penalties. Therefore, the paper-level decomposition in \eqref{eq:local_objective_v8} should be understood as the tactical interpretation of the implemented external cost, rather than as a separate dense quadratic tracking cost explicitly coded in ACADOS.
+
+The soft-constraint penalty is
+\begin{equation}
+J^{slack} \sim \sum_i (w_n\epsilon_n + w_{gg}\|\epsilon_{gg}\|) + \sum_i w_\epsilon(\epsilon_V/\dot s).
+\label{eq:slack_penalty_summary_v8}
+\end{equation}
+Hence, the lower layer is not merely executing a geometric target; it is solving a tactically parameterized local OCP whose corridor, terminal target, stage-wise feasibility region, diamond GGV envelope, and soft-constraint penalties all encode the decision of the upper tactical game.
+
+Warm-start interpolation uses the previous solution. The shooting grid is
+\begin{equation}
+s_i^g = s_0 + \frac{i}{N-1}L_h.
+\label{eq:shooting_grid_v8}
+\end{equation}
+The initial guess is interpolated onto this grid
+\begin{equation}
+x_i^g = [s_i^g, V_i^g, n_i^g, \chi_i^g, a_x^g, a_y^g, t_i^g]^\top.
+\label{eq:warmstart_state_v8}
+\end{equation}
+\begin{equation}
+u_i^{\mathrm{guess}}
+=
+\begin{bmatrix}
+j_{x,i}^{\mathrm{guess}} & j_{y,i}^{\mathrm{guess}} & V_{\mathrm{exceed}}^k
+\end{bmatrix}^{\!\top}.
+\label{eq:warmstart_input_v8}
+\end{equation}
+If no previous solution is available, a constant-speed and constant-offset initialization is used.
+
+After the OCP is solved, the state, input, and slack trajectories are extracted as
+\begin{equation}
+\{x_i^\star,u_i^\star\}_{i=0}^{N},
+\qquad
+\epsilon_{n,i}^\star,\;
+\epsilon_{V,i}^\star,\;
+\epsilon_{a_x,i}^\star,\;
+\epsilon_{a_y,i}^\star,\;
+\epsilon_{a_{xy},i}^\star,
+\label{eq:solution_extraction_v8}
+\end{equation}
+and stored in the output racing line
+\begin{equation}
+\mathcal X_e^\star=
+\left\{
+s_i^\star,V_i^\star,n_i^\star,\chi_i^\star,a_{x,i}^\star,a_{y,i}^\star,t_i^\star,
+j_{x,i}^\star,j_{y,i}^\star
+\right\}_{i=0}^{N}.
+\label{eq:output_raceline_v8}
+\end{equation}
+Post-processing converts to Cartesian coordinates:
+\begin{equation}
+\dot s = \frac{V\cos\chi}{1-n\Omega_z}, \dot n = V\sin\chi, \dot V = a_x, \dot\chi = \frac{a_y}{V} - \Omega_z\dot s.
+\label{eq:temporal_derivatives_v8}
+\end{equation}
+Afterward, the track handler reconstructs the Cartesian trajectory.
+
+The complete hierarchical execution is therefore summarized as
+\begin{equation}
+a_k
+\;\xrightarrow{\;\mathcal T\;}
+\vartheta_k
+\;\xrightarrow{\;\mathcal R_e\;}
+\xi_e^\star
+\;\xrightarrow{\;\text{execution}\;}
+X_{k+1}.
+\label{eq:full_hierarchy_v8}
+\end{equation}
+Section~\ref{sec:method_game} defines the interaction-aware tactical decision problem, Section~\ref{sec:method_rl} supplies an equilibrium-oriented online approximation, and the present section realizes the tactical decision through a dynamically feasible receding-horizon planner. This division of roles is exactly what allows the proposed framework to address autonomous racing as a planning problem rather than as a purely reactive local optimization routine or a low-level control problem.
+
+
+
+
+
+\section{Simulation Studies}
+\label{sec:simulation}
+
+\subsection{Experimental Setup and Evaluation Protocol}
+\label{subsec:sim_setup}
+
+The proposed hierarchical framework is validated on a closed-loop simulator built on top of the curvilinear point-mass model in~\eqref{eq:ego_sdot_v8}--\eqref{eq:ego_accdot_v8} and the spatial-domain ACADOS local OCP in Section~\ref{sec:method_local_planning}. The reference circuit is the Yas Marina north loop, parameterised in arc length $s$ via the Frenet representation~\eqref{eq:relative_components_v8}. Vehicle parameters and the GG envelope follow the EAV25 racing configuration used in the A2RL benchmark.
+
+To probe the framework over a representative spectrum of racing situations, three local segments with sharply different geometric character are isolated and each is associated with a dedicated git branch of the codebase. Specifically, Scenario~A covers Turns 2--3--4 ($s\in[300,1050]\,\text{m}$, two left-handers separated by a right-hander), Scenario~B covers the high-speed Turn~5 sweeper ($s\in[1100,1550]\,\text{m}$), and Scenario~C covers the low-speed hairpin sequence Turns 6--7 ($s\in[2300,2720]\,\text{m}$). In all three scenarios the ego vehicle starts approximately one car length behind a single opponent that initially races on the global racing line at a speed scale of $0.80$ relative to the optimal solution.
+
+The opponent is intentionally not a passive obstacle. It executes a race-then-defend behaviour: while the longitudinal gap $\Delta s_{ej}$ in~\eqref{eq:relative_components_v8} is large the opponent races on its own raceline ($a_j=\text{race}$). Once the ego enters a defensive engagement window, the opponent issues at most one reactive lateral move ($a_j\in\{\text{defend\_left},\text{defend\_right}\}$) consistent with a one-move racing rule. When the ego pulls alongside, the opponent is forced to give the racing line ($a_j=\text{yield}$); after the ego completes the pass the opponent transitions to $a_j=\text{trailing}$. This protocol generates the action--response pair structure that the tactical utility~\eqref{eq:utility_decomposition_v3} is intended to optimise.
+
+Each replanning step uses an assumed compute time of $\Delta t = 0.125\,\text{s}$, an optimisation horizon of $L_h = 300\,\text{m}$, and a GG margin of $0.1$. For every scenario we report three figures aligned with the analytical objects of the framework: an XY trajectory panel showing the realised manoeuvre and the $N$-stage tactical corridor $\mathcal C_i^k=[n_{\min}^{k},n_{\max}^{k}]$ in~\eqref{eq:tactical_corridor_v8}; a time--series panel showing $\Delta s_{ej}$, lateral position $n_e$ within $\mathcal C_i^k$, the discrete tactical mode $m_k$ produced by the upper layer, and the realised opponent response $a_j$; and a decision-impact panel quantifying how the upper layer reshapes the planner feasible region through the corridor width $w_k=n_{\max}^{k}-n_{\min}^{k}$ and the shrink ratio $\rho_k = 1 - w_k/w_{\mathrm{tr}}$ relative to the bare track width $w_{\mathrm{tr}}$.
+
+\subsection{Scenario~A: Turns 2--3--4 -- Long Chase and Inside-Line Pass}
+\label{subsec:sim_turn234}
+
+Scenario~A is a long catch--and--pass episode. Figure~\ref{fig:turn234_traj} shows the realised trajectories for ego (blue) and opponent (red dashed), together with three temporally ordered zoomed insets aligned with the approach, overtake, and post-overtake instants. The ego enters the segment about $30\,\text{m}$ behind the opponent on the long left-handed entry of T2 and accumulates lateral pressure through T3 before completing the pass before the entry to T4. In all three insets the green polygon shows the actual realised stage-wise corridor $\mathcal C_i^k$ produced by the tactical layer, not the bare track width.
+
+\begin{figure*}[htb!]
+    \centering
+    \includegraphics[width=\textwidth]{figures/sim_turn234/paper_trajectory.pdf}
+    \caption{Scenario~A (T2--3--4). Realised XY trajectories with the $N$-stage tactical corridor $\mathcal C_i^{k}$ in~\eqref{eq:tactical_corridor_v8} drawn at three temporally ordered instants: (a) overview with time markers and zoom anchors; (b) approach; (c) overtake; (d) post-overtake settle.}
+    \label{fig:turn234_traj}
+\end{figure*}
+
+\begin{figure*}[htb!]
+    \centering
+    \includegraphics[width=\textwidth]{figures/sim_turn234/paper_timeseries.pdf}
+    \caption{Scenario~A time series. (a) Longitudinal gap $\Delta s_{ej}$ in~\eqref{eq:relative_components_v8}; the orange dashed line marks the overtake event. (b) Lateral position $n_e$ inside the realised corridor $\mathcal C_i^{k}=[n_{\min}^{k},n_{\max}^{k}]$ in~\eqref{eq:tactical_corridor_v8}, with track boundaries shown as light grey lines for reference. (c) Discrete tactical mode $m_k$ chosen by the upper layer in~\eqref{eq:hybrid_action_problem_v8}. (d) Realised opponent tactical response $a_j$.}
+    \label{fig:turn234_ts}
+\end{figure*}
+
+\begin{figure}[htb!]
+    \centering
+    \includegraphics[width=0.95\columnwidth]{figures/sim_turn234/paper_decision_impact.pdf}
+    \caption{Scenario~A decision-layer impact on the planner feasible region. (a) Tactical corridor width $w_k=n_{\max}^{k}-n_{\min}^{k}$ in~\eqref{eq:tactical_corridor_v8} compared with the bare track width $w_{\mathrm{tr}}$; the green band visualises the effective tactical exclusion. (b) Decision-induced corridor shrink ratio $\rho_{k}=1-w_{k}/w_{\mathrm{tr}}$. (c) Stage-wise corridor profile $\mathcal{C}_i^{k}$ along the prediction horizon, sampled at the top SHADOW-pulse instants; the funnel shape directly reveals how the upper layer reshapes the lower-level feasible set.}
+    \label{fig:turn234_impact}
+\end{figure}
+
+The corresponding time series in Fig.~\ref{fig:turn234_ts} confirms the decision--planning consistency expected from~\eqref{eq:full_hierarchy_v8}. While $\Delta s_{ej}>15\,\text{m}$ the upper layer keeps $m_k=\text{RACELINE}$ and the opponent stays in $a_j=\text{race}$; the lateral state $n_e$ tracks the global raceline within an essentially track-wide corridor. As the gap closes through T2 the layer transitions to $m_k=\text{SHADOW}$, biasing $n_e$ toward the inside line and prompting the opponent to switch to $a_j=\text{defend\_left}$. At $t\approx 12.2\,\text{s}$, just before the T3 apex, the relative tactical geometry becomes alongside; the opponent is forced to yield and the ego completes the pass, after which $a_j$ transitions to $\text{trailing}$ and $m_k$ returns to $\text{RACELINE}$.
+
+The decision-impact panel in Fig.~\ref{fig:turn234_impact} makes the lower-layer effect quantitatively explicit. During the SHADOW window centred at $t\approx 11.5\,\text{s}$ the corridor width $w_k$ collapses from the full track width down to about $5.5\,\text{m}$, corresponding to a peak shrink ratio $\rho_k\approx 50\%$. Outside of this window the tactical layer immediately releases the corridor back to a near-track width, leaving $\rho_k$ at the residual safety level of $\sim15\%$. This is exactly the role envisaged for the corridor-shaping branch of the tactical-to-planner map $\mathcal T(\cdot)$ in~\eqref{eq:tactical_guidance_map_v8}: the upper layer never edits the OCP cost or the GG envelope, but reshapes only the feasible set $\mathcal C_i^k$ that the lower-level planner sees.
+
+\subsection{Scenario~B: Turn~5 -- High-Speed Single-Move Defence}
+\label{subsec:sim_turn5}
+
+Scenario~B is the most dynamic case. The Turn~5 sweeper is a high-speed left-hander where the opponent is fast enough at the entry to make a credible defensive move and where the ego must commit to its passing side before the apex. Figure~\ref{fig:turn5_traj} shows that the ego deliberately undertakes the opponent on the inside line, exploiting the apex geometry. In the central inset~(c), the realised corridor $\mathcal C_i^k$ is visibly asymmetric: the right boundary $n_{\max}^{k}$ is pushed strongly toward the opponent's projected trajectory while the left boundary $n_{\min}^{k}$ is kept at the track edge, providing the planner with the lateral room required to swing onto the inside cleanly.
+
+\begin{figure*}[htb!]
+    \centering
+    \includegraphics[width=\textwidth]{figures/sim_turn5/paper_trajectory.pdf}
+    \caption{Scenario~B (Turn~5). Realised XY trajectories and tactical corridor $\mathcal C_i^k$ at three instants: (a) overview; (b) approach with the opponent already in $a_j=\text{defend\_left}$; (c) overtake at the apex; (d) post-overtake exit. The orange star marks the recorded overtake event.}
+    \label{fig:turn5_traj}
+\end{figure*}
+
+\begin{figure*}[htb!]
+    \centering
+    \includegraphics[width=\textwidth]{figures/sim_turn5/paper_timeseries.pdf}
+    \caption{Scenario~B time series. The opponent starts in $a_j=\text{race}$ and, once the ego enters the engagement window, executes a single defensive switch $\text{race}\rightarrow\text{defend\_left}\rightarrow\text{yield}\rightarrow\text{trailing}$ consistent with the one-move racing rule used in~\eqref{eq:follower_constrained_response_v3}.}
+    \label{fig:turn5_ts}
+\end{figure*}
+
+\begin{figure}[htb!]
+    \centering
+    \includegraphics[width=0.95\columnwidth]{figures/sim_turn5/paper_decision_impact.pdf}
+    \caption{Scenario~B decision-layer impact. (a) Tactical corridor width $w_k$ versus track width $w_{\mathrm{tr}}$. (b) Shrink ratio $\rho_k$, which peaks at over $70\%$ during the SHADOW windows then relaxes to $\sim 15\%$ once the manoeuvre is complete and the opponent enters trailing. (c) Stage-wise corridor profile $\mathcal{C}_i^{k}$ at the SHADOW peak instants, exposing the funnel-shaped guidance imposed on the local OCP.}
+    \label{fig:turn5_impact}
+\end{figure}
+
+The time series in Fig.~\ref{fig:turn5_ts} highlights two effects that are not visible from a static obstacle--avoidance plot. First, the opponent's tactical response $a_j$ in panel~(d) follows the predicted race--defend--yield--trail cascade; the upper-layer utility~\eqref{eq:utility_decomposition_v3} is therefore exercised against a meaningful response, not a frozen target. Second, the ego phase $m_k$ in panel~(c) shows the expected SHADOW$\rightarrow$OVERTAKE$\rightarrow$RACELINE transition: the upper layer dwells in SHADOW while building lateral pressure, briefly commits to OVERTAKE around the apex pass, and releases back to RACELINE once the opponent enters trailing. This phase chain is the explicit hybrid trace of $d_k=(m_k,\ell_k)$ in~\eqref{eq:hybrid_action_problem_v8} and is consistent with the recursive sustainability requirement encoded in the terminal utility $U_e^{\mathrm{term}}$~\eqref{eq:ego_term_v3}: the OVERTAKE pulse is short-lived because dwelling in it would degrade the next replanning cycle.
+
+The decision-impact panel in Fig.~\ref{fig:turn5_impact} quantifies the corridor effect. At the start of the engagement, $\rho_k$ jumps abruptly to $\sim 75\%$ during a brief SHADOW window, then partially relaxes when the ego is already committed; a second SHADOW pulse just before the apex brings $\rho_k$ back above $70\%$. After the orange overtake marker the corridor opens back up almost completely, and $\rho_k$ stabilises around $15\%$ for the rest of the segment. The fact that $w_k$ recovers more quickly than $\rho_k$ alone might suggest is due to the track width $w_{\mathrm{tr}}$ growing into the apex region; this is correctly captured by the ratio formulation in~\eqref{eq:tactical_corridor_v8}.
+
+\subsection{Scenario~C: Turns 6--7 -- Sequential Two-Stage Pass}
+\label{subsec:sim_turn678}
+
+Scenario~C tests the framework when the manoeuvre cannot be completed in a single step. The hairpin Turn~6 forces a heavy braking event in which the ego is unable to fully overtake on its first attempt; a second commit is required at the entry of Turn~7. Figure~\ref{fig:turn678_traj} shows the realised trajectory: the ego pulls alongside the opponent at the T6 apex, briefly trails on the exit, and completes the overtake before the T7 apex.
+
+\begin{figure*}[htb!]
+    \centering
+    \includegraphics[width=\textwidth]{figures/sim_turn678/paper_trajectory.pdf}
+    \caption{Scenario~C (T6--7). Realised XY trajectories and tactical corridor $\mathcal C_i^{k}$ during a sequential two-stage overtake: (b) approach into T6, (c) first overtake near T6 apex, (d) settle and second commit before T7 apex.}
+    \label{fig:turn678_traj}
+\end{figure*}
+
+\begin{figure*}[htb!]
+    \centering
+    \includegraphics[width=\textwidth]{figures/sim_turn678/paper_timeseries.pdf}
+    \caption{Scenario~C time series. Two distinct overtake events (orange dashed lines) are produced. The opponent's $a_j$ trace in (d) shows two race--defend--yield cascades, demonstrating that the framework correctly re-evaluates the action--response equilibrium~\eqref{eq:ibr_update_v3} after the first pass.}
+    \label{fig:turn678_ts}
+\end{figure*}
+
+\begin{figure}[htb!]
+    \centering
+    \includegraphics[width=0.95\columnwidth]{figures/sim_turn678/paper_decision_impact.pdf}
+    \caption{Scenario~C decision-layer impact. (a) Tactical corridor width $w_k$ versus track width $w_{\mathrm{tr}}$. (b) Shrink ratio $\rho_k$ shows two pronounced peaks, each preceding one of the two overtake events. (c) Stage-wise corridor profile $\mathcal{C}_i^{k}$ at the SHADOW peaks; both snapshots exhibit the funnel narrowing that biases the planner toward the inside line.}
+    \label{fig:turn678_impact}
+\end{figure}
+
+The time series in Fig.~\ref{fig:turn678_ts} reveals the two-stage structure clearly. The first overtake event at $t\approx 4.9\,\text{s}$ is preceded by an $m_k=\text{SHADOW}$ window during which the opponent transitions through $a_j=\text{defend\_left}\rightarrow\text{yield}$. The ego briefly trails on the T6 exit while the opponent reverts to $a_j=\text{race}$, then a second SHADOW window appears at $t\approx 7\,\text{s}$ producing the second overtake at $t\approx 8.1\,\text{s}$. The relative gap $\Delta s_{ej}$ in panel~(a) crosses zero twice, in agreement with the two recorded events.
+
+The decision-impact panel in Fig.~\ref{fig:turn678_impact} again demonstrates the central mechanism of the framework. Panel~(b) shows two corresponding spikes in the shrink ratio $\rho_k$ (peaking near $60\%$ and $30\%$ respectively), panel~(a) shows the corridor width $w_k$ collapsing in synchrony, and panel~(c) overlays the stage-wise corridor profile $\mathcal{C}_i^{k}$ snapshotted at the two SHADOW peaks, both exhibiting the characteristic funnel that channels the planner toward the inside line. Outside of these decision-induced spikes, the corridor remains within $\sim 15\%$ of the bare track width, matching the residual safety margin defined in $\mathcal C_i^k$. This confirms that the tactical layer activates the corridor reshaping mechanism on demand and only when an action--response interaction is actually pending; it does not impose a permanent bias on the planner.
+
+\subsection{Discussion}
+\label{subsec:sim_discussion}
+
+Three observations follow from the three scenarios collectively. First, the opponent's tactical response $a_j$ never collapses to a fixed obstacle pattern: across all three scenarios it traverses the race$\rightarrow$defend$\rightarrow$yield$\rightarrow$trailing cascade. This is the empirical justification for the conditioned continuous follower subgame~\eqref{eq:follower_constrained_response_v3}: a static interaction model would underestimate the lateral pressure that the opponent exerts during defence and would consequently overestimate the available corridor.
+
+Second, the realised corridor $\mathcal C_i^{k}$ in the trajectory insets and the shrink ratio $\rho_k$ in the decision-impact panels consistently track the upper-layer mode $m_k$. This validates the tactical-to-planner map~\eqref{eq:tactical_guidance_map_v8} as the intended single channel through which the discrete decision $d_k=(m_k,\ell_k)$ acts on the local OCP: there is no separate hand-coded reactive logic operating below it.
+
+Third, none of the three scenarios produces a collision and each scenario completes at least one overtake. Combined with the observation that $m_k$ collapses back to RACELINE within a few replanning cycles after each manoeuvre, this provides direct empirical evidence for the recursive tactical sustainability requirement encoded in $U_e^{\mathrm{term}}$ in~\eqref{eq:ego_term_v3}: the tactical decisions are not only individually competitive, they also leave the planner in a state from which the next decision cycle can again be solved cleanly.
+
+
+
+
+
+
+\section{Conclusion}
+This paper has presented a hierarchical framework that couples a
+Stackelberg--IBR game-theoretic tactical decision layer, a
+theory-guided reinforcement learning approximation of the resulting
+robust tactical decision, and a tactically parameterised Frenet-frame
+local optimal control problem for multi-vehicle autonomous racing.
+The upper layer reasons about action--response interaction and
+terminal recursive-planning quality; the learned policy amortises
+the robust tactical decision under safe action masking and
+equilibrium-inspired priors; and the lower layer realises the
+tactical intent through corridor shaping, terminal targeting, and
+cost modulation of the local OCP rather than through hand-coded
+reactive logic. Closed-loop simulations on three representative Yas
+Marina segments showed that the proposed framework consistently
+produces opponent-aware overtakes with zero collisions while keeping
+the planner in a recursively solvable state. Future work will
+investigate online opponent intent estimation, multi-opponent
+extension of the IBR follower subgame, and hardware deployment of
+the tactical-to-planner interface on the A2RL platform.
+
+\bibliographystyle{IEEEtran}
+\bibliography{cja-template}
+
+\end{document}
